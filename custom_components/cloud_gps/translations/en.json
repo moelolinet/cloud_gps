@@ -79,7 +79,9 @@
 				"today_dis": "today dis",
 				"yesterday_dis": "yesterday dis",
 				"month_dis": "month dis",
-				"year_dis": "year dis"
+				"year_dis": "year dis",
+                "charge_duration": "Time since last full charge",
+                "charge_distance": "Distance driven since last full charge"
 			}
 		},
         "switchs": {

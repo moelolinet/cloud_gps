@@ -55,6 +55,8 @@ from .const import (
     KEY_YESTERDAY_DIS,
     KEY_MONTH_DIS,
     KEY_YEAR_DIS,
+    KEY_CHARGE_DURATION,
+    KEY_CHARGE_DISTANCE,
 )
 
 import voluptuous as vol
@@ -970,7 +972,9 @@ class OptionsFlow(config_entries.OptionsFlow):
                 {"value": KEY_TODAY_DIS, "label": "today_dis"},
                 {"value": KEY_YESTERDAY_DIS, "label": "yesterday_dis"},
                 {"value": KEY_MONTH_DIS, "label": "month_dis"},
-                {"value": KEY_YEAR_DIS, "label": "year_dis"}
+                {"value": KEY_YEAR_DIS, "label": "year_dis"},
+                {"value": KEY_CHARGE_DURATION, "label": "charge_duration"},
+                {"value": KEY_CHARGE_DISTANCE, "label": "charge_distance"},
             ]
             SWITCHSLIST = [
                 {"value": "defence", "label": "defence"},

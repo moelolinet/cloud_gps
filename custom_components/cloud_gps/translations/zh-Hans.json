@@ -79,7 +79,9 @@
 				"today_dis": "今日里程",
 				"yesterday_dis": "昨日里程",
 				"month_dis": "本月里程",
-				"year_dis": "今年里程"
+				"year_dis": "今年里程",
+                "charge_duration": "距上次充满电时长",
+                "charge_distance": "距上次充满电行驶距离"
 			}
 		},
         "switchs": {

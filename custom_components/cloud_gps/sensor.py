@@ -197,7 +197,9 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
         sensors = []
         device_sensors = list(enabled_sensors)
         if webhost == "tuqiang123.com" and coordinator.charge_tracking_enabled(coordinatordata):
-            device_sensors.extend((KEY_CHARGE_DURATION, KEY_CHARGE_DISTANCE))
+            for charge_sensor in (KEY_CHARGE_DURATION, KEY_CHARGE_DISTANCE):
+                if charge_sensor not in device_sensors:
+                    device_sensors.append(charge_sensor)
         for sensor_type in device_sensors:
             _LOGGER.debug("sensor_type: %s" ,sensor_type)
             sensors.append(CloudGPSSensorEntity(webhost, coordinatordata, SENSOR_TYPES_MAP[sensor_type], coordinator))
