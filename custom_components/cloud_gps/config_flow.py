@@ -919,6 +919,8 @@ class OptionsFlow(config_entries.OptionsFlow):
         """Handle a flow initialized by the user."""
         if user_input is not None:
             updated_user_input = self.update_password_from_user_input(self._config.get("password"), user_input)
+            if CONF_UPDATE_ADDRESSDISTANCE in self.config_entry.options:
+                updated_user_input[CONF_UPDATE_ADDRESSDISTANCE] = self.config_entry.options[CONF_UPDATE_ADDRESSDISTANCE]
             self._config.update(updated_user_input)
             self.hass.config_entries.async_update_entry(
                 self.config_entry,
@@ -1160,10 +1162,6 @@ class OptionsFlow(config_entries.OptionsFlow):
                         )
                     ),
                     **option_schema,
-                    vol.Optional(
-                        CONF_UPDATE_ADDRESSDISTANCE,
-                        default=self.config_entry.options.get(CONF_UPDATE_ADDRESSDISTANCE, 50),
-                    ): vol.All(vol.Coerce(int), vol.Range(min=10, max=10000)),
                     vol.Optional(
                         CONF_ADDRESSAPI, 
                         default=self.config_entry.options.get(CONF_ADDRESSAPI,"none")
