@@ -1,6 +1,7 @@
 """sensor Entities."""
 import logging
 import time, datetime
+import math
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.components.sensor import (
@@ -38,6 +39,8 @@ from .const import (
     KEY_YESTERDAY_DIS,
     KEY_MONTH_DIS,
     KEY_YEAR_DIS,
+    KEY_CHARGE_DURATION,
+    KEY_CHARGE_DISTANCE,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -77,13 +80,15 @@ SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
         key=KEY_SPEED,
         name="speed",
         unit_of_measurement = "km/h",
-        device_class = "speed"
+        device_class = "speed",
+        state_class = SensorStateClass.MEASUREMENT,
     ),
     SensorEntityDescription(
         key=KEY_TOTALKM,
         name="totalkm",
         unit_of_measurement = "km",
-        device_class = "distance"
+        device_class = "distance",
+        state_class = SensorStateClass.TOTAL_INCREASING,
     ),
     SensorEntityDescription(
         key=KEY_STATUS,
@@ -109,6 +114,8 @@ SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
         key=KEY_BATTERY,
         name="powbattery",
         unit_of_measurement = "V",
+        device_class = "voltage",
+        state_class = SensorStateClass.MEASUREMENT,
         icon="mdi:car-battery"
     ),
     SensorEntityDescription(
@@ -126,6 +133,7 @@ SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
         name="today_dis",
         unit_of_measurement="km",
         device_class="distance",
+        state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:map-marker-distance",
     ),
     SensorEntityDescription(
@@ -133,6 +141,7 @@ SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
         name="yesterday_dis",
         unit_of_measurement="km",
         device_class="distance",
+        state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:map-marker-distance",
     ),
     SensorEntityDescription(
@@ -140,6 +149,7 @@ SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
         name="month_dis",
         unit_of_measurement="km",
         device_class="distance",
+        state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:map-marker-distance",
     ),
     SensorEntityDescription(
@@ -147,7 +157,21 @@ SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
         name="year_dis",
         unit_of_measurement="km",
         device_class="distance",
+        state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:map-marker-distance",
+    ),
+    SensorEntityDescription(
+        key=KEY_CHARGE_DURATION,
+        name="charge_duration",
+        icon="mdi:battery-clock",
+    ),
+    SensorEntityDescription(
+        key=KEY_CHARGE_DISTANCE,
+        name="charge_distance",
+        unit_of_measurement="km",
+        device_class="distance",
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:battery-arrow-up-outline",
     ),
 )
 
@@ -171,7 +195,10 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
         _LOGGER.debug(coordinatordata)
     
         sensors = []
-        for sensor_type in enabled_sensors:
+        device_sensors = list(enabled_sensors)
+        if webhost == "tuqiang123.com" and coordinator.charge_tracking_enabled(coordinatordata):
+            device_sensors.extend((KEY_CHARGE_DURATION, KEY_CHARGE_DISTANCE))
+        for sensor_type in device_sensors:
             _LOGGER.debug("sensor_type: %s" ,sensor_type)
             sensors.append(CloudGPSSensorEntity(webhost, coordinatordata, SENSOR_TYPES_MAP[sensor_type], coordinator))
             
@@ -244,18 +271,25 @@ class CloudGPSSensorEntity(CoordinatorEntity):
             return self.entity_description.device_class
 
     @property
+    def state_class(self):
+        """Return the state class used for long-term statistics."""
+        if self.entity_description.state_class:
+            return self.entity_description.state_class
+
+    @property
     def state_attributes(self): 
         return self._attrs
         
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
-        self.async_update()
+        self._load_state()
+        self.async_write_ha_state()
     
     async def async_added_to_hass(self):
         """Call when entity about to be added to hass."""
         self.async_on_remove(
-            self.coordinator.async_add_listener(self.async_write_ha_state)
+            self.coordinator.async_add_listener(self._handle_coordinator_update)
         )
         
         if self.coordinator.data.get(self._imei):
@@ -270,11 +304,26 @@ class CloudGPSSensorEntity(CoordinatorEntity):
         self._load_state()
         self.async_write_ha_state()
 
+    @staticmethod
+    def _numeric_state(value):
+        """Return a finite numeric sensor state, or None for invalid source data."""
+        if isinstance(value, bool):
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number if math.isfinite(number) else None
+
     def _load_state(self):
         """Load state from the coordinator data."""
         if self.coordinator.data.get(self._imei):
             # Set initial state based on the entity description key
-            attrs = self.coordinator.data[self._imei]["attrs"]
+            attrs = self.coordinator.data[self._imei].get("attrs")
+            if not isinstance(attrs, dict):
+                self._state = None
+                self._attrs = {"querytime": None}
+                return
             if self.entity_description.key == "parkingtime":
                 self._state = attrs.get("parkingtime")
             elif self.entity_description.key == "laststoptime":
@@ -290,9 +339,10 @@ class CloudGPSSensorEntity(CoordinatorEntity):
             elif self.entity_description.key == "address":
                 self._state = attrs.get("address")
             elif self.entity_description.key == "speed":
-                self._state = float(attrs.get("speed", 0))
+                self._state = self._numeric_state(attrs.get("speed"))
             elif self.entity_description.key == "totalkm":
-                self._state = round(float(attrs.get("totalKm", 0)),2)
+                total_km = self._numeric_state(attrs.get("totalKm"))
+                self._state = round(total_km, 2) if total_km is not None else None
             elif self.entity_description.key == "acc":
                 self._state = attrs.get("acc")
             elif self.entity_description.key == "runorstop":
@@ -300,22 +350,26 @@ class CloudGPSSensorEntity(CoordinatorEntity):
             elif self.entity_description.key == "shake":
                 self._state = attrs.get("shake")
             elif self.entity_description.key == "powbattery":
-                self._state = float(attrs.get("powbatteryvoltage", 0))
+                self._state = self._numeric_state(attrs.get("powbatteryvoltage"))
             elif self.entity_description.key == "battery_status":
                 self._state = attrs.get("battery_status")
             elif self.entity_description.key == "status":
                 self._state = self.coordinator.data[self._imei].get("status")
             elif self.entity_description.key == "today_dis":
-                self._state = attrs.get("today_dis")
+                self._state = self._numeric_state(attrs.get("today_dis"))
             elif self.entity_description.key == "yesterday_dis":
-                self._state = attrs.get("yesterday_dis")
+                self._state = self._numeric_state(attrs.get("yesterday_dis"))
             elif self.entity_description.key == "month_dis":
-                self._state = attrs.get("month_dis")
+                self._state = self._numeric_state(attrs.get("month_dis"))
             elif self.entity_description.key == "year_dis":
-                self._state = attrs.get("year_dis")
+                self._state = self._numeric_state(attrs.get("year_dis"))
+            elif self.entity_description.key == "charge_duration":
+                self._state = attrs.get("charge_duration")
+            elif self.entity_description.key == "charge_distance":
+                self._state = self._numeric_state(attrs.get("charge_distance"))
             self._attrs = {"querytime": attrs.get("querytime")}
             
         else:
             # 保持最后的有效状态
             _LOGGER.warning("Failed to obtain new coordinates, using last known state: %s", self._state)
- 
+

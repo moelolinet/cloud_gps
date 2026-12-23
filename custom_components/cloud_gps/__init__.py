@@ -42,6 +42,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.storage import Store
 from homeassistant.util import slugify
 from homeassistant.helpers.event import track_utc_time_change
 from homeassistant.util import slugify
@@ -73,6 +74,7 @@ from .const import (
     CONF_ATTR_SHOW,
     CONF_UPDATE_ADDRESSDISTANCE,
     CONF_POSITION_DISTANCE,
+    CHARGE_INTERVAL_PREFIX,
     CONF_ADDRESSAPI,
     CONF_ADDRESSAPI_KEY,
     CONF_PRIVATE_KEY,
@@ -113,6 +115,25 @@ async def async_setup(hass: HomeAssistant, config: Config) -> bool:
     hass.data.setdefault(DOMAIN, {})
     return True
 
+def _get_charge_intervals(entry, device_imei):
+    """Return validated per-device charging intervals in whole days."""
+    intervals = {}
+    for imei in device_imei:
+        imei = str(imei)
+        value = entry.options.get(
+            CHARGE_INTERVAL_PREFIX + imei,
+            entry.data.get(CHARGE_INTERVAL_PREFIX + imei, 0),
+        )
+        if isinstance(value, bool):
+            continue
+        try:
+            days = int(value)
+        except (TypeError, ValueError):
+            continue
+        if 0 < days <= 365:
+            intervals[imei] = days
+    return intervals
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up cloud_gps as config entry."""        
     titlename = entry.title
@@ -129,6 +150,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     private_key = entry.options.get(CONF_PRIVATE_KEY, "")
     position_distance = entry.options.get(CONF_POSITION_DISTANCE, 0)
     location_key = entry.unique_id
+    charge_intervals = _get_charge_intervals(entry, device_imei) if webhost == "tuqiang123.com" else {}
     
     # 异步导入模块
     try:
@@ -156,7 +178,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False # 或者抛出异常，阻止集成加载
 
     coordinator = CloudDataUpdateCoordinator(
-        hass, data_fetcher_class, username, password, webhost, gps_conver, device_imei, location_key, update_interval_seconds, address_distance, addressapi, api_key, private_key, mqtt_manager, position_distance
+        hass, data_fetcher_class, username, password, webhost, gps_conver, device_imei, location_key, update_interval_seconds, address_distance, addressapi, api_key, private_key, mqtt_manager, position_distance, charge_intervals, entry.entry_id
     )
     
     await coordinator.async_refresh()
@@ -247,7 +269,7 @@ async def async_import_data_fetcher(hass, webhost):
 class CloudDataUpdateCoordinator(DataUpdateCoordinator):
     """Class to manage fetching cloud data API."""
 
-    def __init__(self, hass, data_fetcher_class, username, password, webhost, gps_conver, device_imei, location_key, update_interval_seconds, address_distance, addressapi, api_key, private_key, mqtt_manager=None, position_distance=0):
+    def __init__(self, hass, data_fetcher_class, username, password, webhost, gps_conver, device_imei, location_key, update_interval_seconds, address_distance, addressapi, api_key, private_key, mqtt_manager=None, position_distance=0, charge_intervals=None, entry_id=None):
         """Initialize."""
         self._hass = hass
         update_interval = (
@@ -258,6 +280,7 @@ class CloudDataUpdateCoordinator(DataUpdateCoordinator):
         super().__init__(hass, _LOGGER, name=DOMAIN, update_interval=update_interval)
         
         self._gps_conver = gps_conver
+        self._webhost = webhost
         self.device_imei = device_imei
         self._location_key = location_key
 
@@ -269,6 +292,15 @@ class CloudDataUpdateCoordinator(DataUpdateCoordinator):
         self._coords = {}
         self._coords_old = {}
         self._address = {}
+        self._charge_intervals = charge_intervals or {}
+        self._charge_history = {}
+        self._charge_history_loaded = False
+        self._charge_store = Store(
+            hass,
+            version=1,
+            key=f"{DOMAIN}_charge_stats_{entry_id}",
+            private=True,
+        ) if webhost == "tuqiang123.com" and self._charge_intervals else None
         
         if mqtt_manager and webhost == "gps_mqtt":
             self._fetcher = data_fetcher_class(hass, mqtt_manager, device_imei, location_key)
@@ -288,6 +320,129 @@ class CloudDataUpdateCoordinator(DataUpdateCoordinator):
             self._fetcher.set_coordinator_update_callback(self.async_handle_external_update)
             self._immediate_update_lock = asyncio.Lock()
             self._last_immediate_update = {imei: 0 for imei in device_imei} # 每次更新都记录时间
+
+    def charge_tracking_enabled(self, imei):
+        """Return whether this device has a configured charging interval."""
+        return str(imei) in self._charge_intervals
+
+    async def _async_load_charge_history(self):
+        """Load valid persisted voltage peaks once for charging statistics."""
+        if self._charge_history_loaded:
+            return
+        if self._charge_store is None:
+            self._charge_history_loaded = True
+            return
+        try:
+            stored = await self._charge_store.async_load() or {}
+        except Exception as error:
+            _LOGGER.warning("Unable to load charging statistics: %s", error)
+            return
+
+        self._charge_history_loaded = True
+
+        devices = stored.get("devices", {}) if isinstance(stored, dict) else {}
+        if not isinstance(devices, dict):
+            return
+        for imei in self._charge_intervals:
+            samples = devices.get(imei, [])
+            if not isinstance(samples, list):
+                continue
+            valid_samples = []
+            for sample in samples:
+                if not isinstance(sample, (list, tuple)) or len(sample) != 3:
+                    continue
+                try:
+                    timestamp, voltage, total_km = (float(value) for value in sample)
+                except (TypeError, ValueError):
+                    continue
+                if all(math.isfinite(value) for value in (timestamp, voltage, total_km)):
+                    valid_samples.append([timestamp, voltage, total_km])
+            self._charge_history[imei] = sorted(valid_samples, key=lambda sample: sample[0])
+
+    async def _async_save_charge_history(self):
+        """Persist only sanitized charging samples in Home Assistant private storage."""
+        if self._charge_store is None:
+            return
+        try:
+            await self._charge_store.async_save({"devices": self._charge_history})
+        except Exception as error:
+            _LOGGER.warning("Unable to save charging statistics: %s", error)
+
+    @staticmethod
+    def _format_charge_duration(seconds):
+        """Format an elapsed duration as days, hours, and minutes."""
+        minutes = max(0, int(seconds // 60))
+        days, minutes = divmod(minutes, 24 * 60)
+        hours, minutes = divmod(minutes, 60)
+        return f"{days}天{hours}小时{minutes}分钟"
+
+    async def _async_update_charge_statistics(self, data):
+        """Add Tuqiang charging statistics using the peak voltage in each interval."""
+        if not isinstance(data, dict) or not self._charge_intervals:
+            return
+        await self._async_load_charge_history()
+        now = time.time()
+        changed = False
+
+        for imei, days in self._charge_intervals.items():
+            tracker = data.get(imei)
+            if not isinstance(tracker, dict):
+                continue
+            attrs = tracker.get("attrs")
+            if not isinstance(attrs, dict):
+                continue
+            try:
+                total_km = float(attrs.get("totalKm"))
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(total_km):
+                continue
+
+            samples = self._charge_history.setdefault(imei, [])
+            cutoff = now - days * 24 * 60 * 60
+            retained_samples = [
+                sample for sample in samples if cutoff <= sample[0] <= now
+            ]
+            if len(retained_samples) != len(samples):
+                samples[:] = retained_samples
+                changed = True
+
+            if any(sample[2] > total_km for sample in samples):
+                samples.clear()
+                changed = True
+
+            try:
+                voltage = float(attrs.get("powbatteryvoltage"))
+            except (TypeError, ValueError):
+                voltage = None
+            if voltage is not None and math.isfinite(voltage) and voltage > 0:
+                current_hour = int(now // 3600)
+                sample_index = next(
+                    (
+                        index
+                        for index, sample in enumerate(samples)
+                        if int(sample[0] // 3600) == current_hour
+                    ),
+                    None,
+                )
+                if sample_index is None:
+                    samples.append([now, voltage, total_km])
+                    changed = True
+                elif voltage > samples[sample_index][1]:
+                    samples[sample_index] = [now, voltage, total_km]
+                    changed = True
+                if changed:
+                    samples.sort(key=lambda sample: sample[0])
+
+            if not samples:
+                continue
+            baseline = max(samples, key=lambda sample: (sample[1], -sample[0]))
+
+            attrs["charge_duration"] = self._format_charge_duration(now - baseline[0])
+            attrs["charge_distance"] = round(max(0, total_km - baseline[2]), 2)
+
+        if changed:
+            await self._async_save_charge_history()
 
     async def async_handle_external_update(self, imei: str, new_device_data: dict):
         """Handle an immediate update pushed from the data fetcher for a specific device."""
@@ -338,6 +493,8 @@ class CloudDataUpdateCoordinator(DataUpdateCoordinator):
         try:
             async with timeout(self.timeout_second):
                 data = await self._fetcher.get_data()
+                if self._webhost == "tuqiang123.com":
+                    await self._async_update_charge_statistics(data)
                 _LOGGER.debug("%s update_data: %s", self.device_imei, data)                
                 _LOGGER.debug("%s gps_conver: %s", self.device_imei, self._gps_conver)
                     

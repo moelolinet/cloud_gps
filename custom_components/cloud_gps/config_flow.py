@@ -45,8 +45,8 @@ from .const import (
     KEY_BATTERY_STATUS,
     KEY_RUNORSTOP,
     KEY_SHAKE,
-    CONF_UPDATE_ADDRESSDISTANCE,
     CONF_POSITION_DISTANCE,
+    CHARGE_INTERVAL_PREFIX,
     CONF_ADDRESSAPI,
     CONF_ADDRESSAPI_KEY,
     CONF_PRIVATE_KEY,
@@ -919,15 +919,39 @@ class OptionsFlow(config_entries.OptionsFlow):
         """Handle a flow initialized by the user."""
         if user_input is not None:
             updated_user_input = self.update_password_from_user_input(self._config.get("password"), user_input)
-            if CONF_UPDATE_ADDRESSDISTANCE in self.config_entry.options:
-                updated_user_input[CONF_UPDATE_ADDRESSDISTANCE] = self.config_entry.options[CONF_UPDATE_ADDRESSDISTANCE]
-            self._config.update(updated_user_input)
-            self.hass.config_entries.async_update_entry(
-                self.config_entry,
-                data=self._config
-            )
-            await self.hass.config_entries.async_reload(self._config_entry_id)
-            return self.async_create_entry(title="", data=self._config)
+            updated_data = dict(self.config_entry.data)
+            updated_data[CONF_PASSWORD] = updated_user_input.pop(CONF_PASSWORD)
+            updated_options = dict(self.config_entry.options)
+            updated_options.pop(CONF_PASSWORD, None)
+            if self.config_entry.data.get(CONF_WEB_HOST) == "tuqiang123.com":
+                charge_devices = [str(device) for device in self.config_entry.data.get(CONF_DEVICES, [])]
+                for imei in charge_devices:
+                    value = updated_user_input.pop(
+                        imei,
+                        self.config_entry.options.get(CHARGE_INTERVAL_PREFIX + imei, 0),
+                    )
+                    self._config.pop(imei, None)
+                    updated_options.pop(imei, None)
+                    try:
+                        if isinstance(value, bool):
+                            raise ValueError
+                        days = int(value)
+                    except (TypeError, ValueError):
+                        days = 0
+                    if 0 < days <= 365:
+                        updated_options[CHARGE_INTERVAL_PREFIX + imei] = days
+                    else:
+                        updated_options.pop(CHARGE_INTERVAL_PREFIX + imei, None)
+                for key in list(updated_options):
+                    if str(key).startswith(CHARGE_INTERVAL_PREFIX) and str(key)[len(CHARGE_INTERVAL_PREFIX):] not in charge_devices:
+                        updated_options.pop(key)
+            updated_options.update(updated_user_input)
+            if updated_data != self.config_entry.data:
+                self.hass.config_entries.async_update_entry(
+                    self.config_entry,
+                    data=updated_data,
+                )
+            return self.async_create_entry(title="", data=updated_options)
             
         listoptions = []  
         for deviceconfig in self.config_entry.data.get(CONF_DEVICES,[]):
@@ -1086,6 +1110,17 @@ class OptionsFlow(config_entries.OptionsFlow):
                     default=self.config_entry.options.get(CONF_POSITION_DISTANCE, 0),
                 )
             ] = vol.All(vol.Coerce(int), vol.Range(min=0, max=10000))
+            for imei in self.config_entry.data.get(CONF_DEVICES, []):
+                imei = str(imei)
+                option_schema[
+                    vol.Optional(
+                        imei,
+                        default=self.config_entry.options.get(
+                            CHARGE_INTERVAL_PREFIX + imei,
+                            self._config.get(CHARGE_INTERVAL_PREFIX + imei, 0),
+                        ),
+                    )
+                ] = vol.All(vol.Coerce(int), vol.Range(min=0, max=365))
 
         return self.async_show_form(
             step_id="user",            
