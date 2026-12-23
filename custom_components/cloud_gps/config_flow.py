@@ -973,8 +973,8 @@ class OptionsFlow(config_entries.OptionsFlow):
                 {"value": KEY_YESTERDAY_DIS, "label": "yesterday_dis"},
                 {"value": KEY_MONTH_DIS, "label": "month_dis"},
                 {"value": KEY_YEAR_DIS, "label": "year_dis"},
-                {"value": KEY_CHARGE_DURATION, "label": "charge_duration"},
-                {"value": KEY_CHARGE_DISTANCE, "label": "charge_distance"},
+                {"value": KEY_CHARGE_DURATION, "label": "上次充满电时间"},
+                {"value": KEY_CHARGE_DISTANCE, "label": "距上次充满电行驶距离"},
             ]
             SWITCHSLIST = [
                 {"value": "defence", "label": "defence"},

@@ -80,7 +80,7 @@
 				"yesterday_dis": "yesterday dis",
 				"month_dis": "month dis",
 				"year_dis": "year dis",
-                "charge_duration": "Time since last full charge",
+                "charge_duration": "Last full charge time",
                 "charge_distance": "Distance driven since last full charge"
 			}
 		},
@@ -413,7 +413,7 @@
                 }
             },
             "charge_duration": {
-                "name": "Time since last full charge"
+                "name": "Last full charge time"
             },
             "charge_distance": {
                 "name": "Distance driven since last full charge"

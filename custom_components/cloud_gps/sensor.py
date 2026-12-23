@@ -4,6 +4,7 @@ import time, datetime
 import math
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.helpers.device_registry import DeviceEntryType
+from homeassistant.helpers import entity_registry as er
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -186,6 +187,7 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     coordinator = hass.data[DOMAIN][config_entry.entry_id][COORDINATOR]
     webhost = config_entry.data[CONF_WEB_HOST]
     enabled_sensors = [s for s in config_entry.options.get(CONF_SENSORS, []) if s in SENSOR_TYPES_KEYS]
+    entity_registry = er.async_get(hass) if webhost == "tuqiang123.com" else None
     
     _LOGGER.debug("coordinator sensors: %s", coordinator.data)
     _LOGGER.debug("enabled_sensors: %s" ,enabled_sensors)
@@ -195,11 +197,28 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
         _LOGGER.debug(coordinatordata)
     
         sensors = []
-        device_sensors = list(enabled_sensors)
-        if webhost == "tuqiang123.com" and coordinator.charge_tracking_enabled(coordinatordata):
+        charge_tracking_enabled = (
+            webhost == "tuqiang123.com"
+            and coordinator.charge_tracking_enabled(coordinatordata)
+        )
+        device_sensors = [
+            sensor_type for sensor_type in enabled_sensors
+            if sensor_type not in (KEY_CHARGE_DURATION, KEY_CHARGE_DISTANCE)
+            or charge_tracking_enabled
+        ]
+        if charge_tracking_enabled:
             for charge_sensor in (KEY_CHARGE_DURATION, KEY_CHARGE_DISTANCE):
                 if charge_sensor not in device_sensors:
                     device_sensors.append(charge_sensor)
+        elif entity_registry is not None:
+            location_key = coordinator.data[coordinatordata].get("location_key")
+            if location_key:
+                for charge_sensor in (KEY_CHARGE_DURATION, KEY_CHARGE_DISTANCE):
+                    entity_id = entity_registry.async_get_entity_id(
+                        "sensor", DOMAIN, f"{location_key}-{charge_sensor}"
+                    )
+                    if entity_id:
+                        entity_registry.async_remove(entity_id)
         for sensor_type in device_sensors:
             _LOGGER.debug("sensor_type: %s" ,sensor_type)
             sensors.append(CloudGPSSensorEntity(webhost, coordinatordata, SENSOR_TYPES_MAP[sensor_type], coordinator))
@@ -369,7 +388,10 @@ class CloudGPSSensorEntity(CoordinatorEntity):
                 self._state = attrs.get("charge_duration")
             elif self.entity_description.key == "charge_distance":
                 self._state = self._numeric_state(attrs.get("charge_distance"))
-            self._attrs = {"querytime": attrs.get("querytime")}
+            if self.entity_description.key == KEY_CHARGE_DURATION:
+                self._attrs = {}
+            else:
+                self._attrs = {"querytime": attrs.get("querytime")}
             
         else:
             # 保持最后的有效状态

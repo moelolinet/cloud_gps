@@ -368,14 +368,6 @@ class CloudDataUpdateCoordinator(DataUpdateCoordinator):
         except Exception as error:
             _LOGGER.warning("Unable to save charging statistics: %s", error)
 
-    @staticmethod
-    def _format_charge_duration(seconds):
-        """Format an elapsed duration as days, hours, and minutes."""
-        minutes = max(0, int(seconds // 60))
-        days, minutes = divmod(minutes, 24 * 60)
-        hours, minutes = divmod(minutes, 60)
-        return f"{days}天{hours}小时{minutes}分钟"
-
     async def _async_update_charge_statistics(self, data):
         """Add Tuqiang charging statistics using the peak voltage in each interval."""
         if not isinstance(data, dict) or not self._charge_intervals:
@@ -438,7 +430,9 @@ class CloudDataUpdateCoordinator(DataUpdateCoordinator):
                 continue
             baseline = max(samples, key=lambda sample: (sample[1], -sample[0]))
 
-            attrs["charge_duration"] = self._format_charge_duration(now - baseline[0])
+            attrs["charge_duration"] = datetime.datetime.fromtimestamp(
+                baseline[0]
+            ).astimezone().strftime("%Y-%m-%d %H:%M:%S")
             attrs["charge_distance"] = round(max(0, total_km - baseline[2]), 2)
 
         if changed:
