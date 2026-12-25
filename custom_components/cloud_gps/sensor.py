@@ -134,7 +134,7 @@ SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
         name="today_dis",
         unit_of_measurement="km",
         device_class="distance",
-        state_class=SensorStateClass.MEASUREMENT,
+        state_class=SensorStateClass.TOTAL,
         icon="mdi:map-marker-distance",
     ),
     SensorEntityDescription(
@@ -142,7 +142,7 @@ SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
         name="yesterday_dis",
         unit_of_measurement="km",
         device_class="distance",
-        state_class=SensorStateClass.MEASUREMENT,
+        state_class=SensorStateClass.TOTAL,
         icon="mdi:map-marker-distance",
     ),
     SensorEntityDescription(
@@ -150,7 +150,7 @@ SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
         name="month_dis",
         unit_of_measurement="km",
         device_class="distance",
-        state_class=SensorStateClass.MEASUREMENT,
+        state_class=SensorStateClass.TOTAL,
         icon="mdi:map-marker-distance",
     ),
     SensorEntityDescription(
@@ -158,7 +158,7 @@ SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
         name="year_dis",
         unit_of_measurement="km",
         device_class="distance",
-        state_class=SensorStateClass.MEASUREMENT,
+        state_class=SensorStateClass.TOTAL,
         icon="mdi:map-marker-distance",
     ),
     SensorEntityDescription(
@@ -171,7 +171,7 @@ SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
         name="charge_distance",
         unit_of_measurement="km",
         device_class="distance",
-        state_class=SensorStateClass.MEASUREMENT,
+        state_class=SensorStateClass.TOTAL,
         icon="mdi:battery-arrow-up-outline",
     ),
 )
